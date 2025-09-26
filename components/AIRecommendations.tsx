@@ -8,21 +8,37 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import { Bond } from '@/types/bond';
-import { generateRecommendations, RecommendationCriteria, mockUserPreferences } from '@/lib/aiRecommendations';
+import { AIRecommendationEngine, AIRecommendationCriteria, mockUserPreferences } from '@/lib/aiRecommendations';
+import { useAuth } from '@/contexts/AuthContext';
 import { LuBrain, LuTarget, LuClock, LuTrendingUp } from 'react-icons/lu';
 import Link from 'next/link';
 
 export function AIRecommendations() {
-  const [criteria, setCriteria] = useState<RecommendationCriteria>(mockUserPreferences);
+  const [criteria, setCriteria] = useState<AIRecommendationCriteria>(mockUserPreferences);
   const [recommendations, setRecommendations] = useState<Bond[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const { user } = useAuth();
 
   const generateRecs = async () => {
     setIsLoading(true);
-    // Simulate API delay
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    const recs = generateRecommendations(criteria);
-    setRecommendations(recs);
+    try {
+      if (user) {
+        // Use real AI recommendations with user data
+        const recs = await AIRecommendationEngine.generateRecommendations(user.id, criteria);
+        setRecommendations(recs);
+      } else {
+        // Fallback to mock recommendations
+        const { generateRecommendations } = await import('@/lib/aiRecommendations');
+        const recs = generateRecommendations(criteria);
+        setRecommendations(recs);
+      }
+    } catch (error) {
+      console.error('Error generating recommendations:', error);
+      // Fallback to mock recommendations
+      const { generateRecommendations } = await import('@/lib/aiRecommendations');
+      const recs = generateRecommendations(criteria);
+      setRecommendations(recs);
+    }
     setIsLoading(false);
   };
 

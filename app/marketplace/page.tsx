@@ -8,6 +8,8 @@ import { mockBonds } from '@/lib/mockData';
 import { Bond } from '@/types/bond';
 import { simulateWebSocket } from '@/lib/websocket';
 import { useWallet } from '@/contexts/WalletContext';
+import { supabase } from '@/lib/supabase';
+import { PriceFeedManager } from '@/lib/priceFeeds';
 
 export default function Marketplace() {
   const [bonds, setBonds] = useState<Bond[]>(mockBonds);
@@ -18,19 +20,90 @@ export default function Marketplace() {
     minYield: 0,
     maxYield: 15
   });
+  const [isLoading, setIsLoading] = useState(true);
   const { buyBond, sellBond } = useWallet();
 
   useEffect(() => {
-    // Simulate WebSocket updates
-    const unsubscribe = simulateWebSocket((updatedBond) => {
-      setBonds(prevBonds => 
-        prevBonds.map(bond => 
-          bond.isin === updatedBond.isin ? { ...bond, ...updatedBond } : bond
-        )
-      );
-    });
+    // Load bonds from database
+    const loadBonds = async () => {
+      try {
+        const { data: dbBonds, error } = await supabase
+          .from('bonds')
+          .select('*')
+          .order('current_price', { ascending: true });
 
-    return unsubscribe;
+        if (error) {
+          console.error('Error loading bonds:', error);
+          // Fallback to mock data
+          setBonds(mockBonds);
+          setFilteredBonds(mockBonds);
+        } else if (dbBonds && dbBonds.length > 0) {
+          // Convert database format to Bond type
+          const convertedBonds: Bond[] = dbBonds.map(bond => ({
+            isin: bond.isin,
+            name: bond.name,
+            issuer: bond.issuer,
+            couponRate: bond.coupon_rate,
+            faceValue: bond.face_value,
+            currentPrice: bond.current_price,
+            creditRating: bond.credit_rating,
+            maturityDate: new Date(bond.maturity_date),
+            sector: bond.sector,
+            lastUpdated: new Date(bond.last_updated)
+          }));
+          
+          setBonds(convertedBonds);
+          setFilteredBonds(convertedBonds);
+        } else {
+          // No bonds in database, use mock data
+          setBonds(mockBonds);
+          setFilteredBonds(mockBonds);
+        }
+      } catch (error) {
+        console.error('Error loading bonds:', error);
+        setBonds(mockBonds);
+        setFilteredBonds(mockBonds);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    loadBonds();
+
+    // Set up real-time price updates
+    let subscription: any = null;
+    
+    try {
+      subscription = PriceFeedManager.subscribeToPriceUpdates((updatedBond) => {
+        setBonds(prevBonds => 
+          prevBonds.map(bond => 
+            bond.isin === updatedBond.isin ? { 
+              ...bond, 
+              currentPrice: updatedBond.current_price,
+              lastUpdated: new Date(updatedBond.last_updated)
+            } : bond
+          )
+        );
+      });
+    } catch (error) {
+      console.warn('Real-time price updates not available:', error);
+    }
+
+    // Simulate price updates every 30 seconds
+    const priceUpdateInterval = setInterval(async () => {
+      try {
+        await PriceFeedManager.simulateMarketData();
+      } catch (error) {
+        console.error('Error updating prices:', error);
+      }
+    }, 30000);
+
+    return () => {
+      if (subscription && typeof subscription.unsubscribe === 'function') {
+        subscription.unsubscribe();
+      }
+      clearInterval(priceUpdateInterval);
+    };
   }, []);
 
   useEffect(() => {
